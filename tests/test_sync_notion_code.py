@@ -95,6 +95,31 @@ class SyncNotionCodeTests(unittest.TestCase):
         self.assertIn("PyTorch", summary)
         self.assertIn("infer", summary)
 
+    def test_generated_summary_can_be_written_back_to_notion(self):
+        class RecordingApi:
+            def __init__(self):
+                self.calls = []
+
+            def request(self, method, path, payload=None):
+                self.calls.append((method, path, payload))
+                return {}
+
+        client = sync.NotionClient.__new__(sync.NotionClient)
+        client.api = RecordingApi()
+        client.update_page(
+            "page-id",
+            status="처리 중",
+            summary="자동 생성된 변경 요약",
+        )
+
+        method, path, payload = client.api.calls[0]
+        self.assertEqual(method, "PATCH")
+        self.assertEqual(path, "/pages/page-id")
+        self.assertEqual(
+            payload["properties"]["변경 요약"]["rich_text"][0]["text"]["content"],
+            "자동 생성된 변경 요약",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

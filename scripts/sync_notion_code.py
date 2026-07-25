@@ -160,6 +160,7 @@ class NotionClient:
         issue_url: str | None = None,
         pr_url: str | None = None,
         content_hash: str | None = None,
+        summary: str | None = None,
         synced: bool = False,
     ) -> None:
         properties: dict[str, Any] = {}
@@ -176,6 +177,10 @@ class NotionClient:
         if content_hash is not None:
             properties["동기화 해시"] = {
                 "rich_text": [{"text": {"content": content_hash}}]
+            }
+        if summary is not None:
+            properties["변경 요약"] = {
+                "rich_text": [{"text": {"content": summary}}]
             }
         if synced:
             properties["동기화 일시"] = {
@@ -473,12 +478,12 @@ def automatic_summary(
         details.append("주요 구성: " + ", ".join(technologies[:5]))
     if symbols:
         details.append("핵심 함수·클래스: " + ", ".join(symbols[:5]))
-    suffix = " ".join(details)
+    suffix = ". ".join(details)
     base = (
         f"Notion의 '{title}' 코드를 `{target_path}`에 "
         f"{format_label} 형식으로 반영합니다."
     )
-    return f"{base} {suffix}".strip()
+    return f"{base} {suffix + '.' if suffix else ''}".strip()
 
 
 def max_sequence(repo_root: Path) -> int:
@@ -564,6 +569,12 @@ def process_page(
         summary = page.summary or automatic_summary(
             page.title, page.output_format, target_path, content
         )
+        if not page.summary:
+            notion.update_page(
+                page.page_id,
+                status="처리 중",
+                summary=summary,
+            )
         issue_body = f"""## 변경 요청
 
 {summary}
