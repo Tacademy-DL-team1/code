@@ -77,6 +77,17 @@ def property_url(properties: dict[str, Any], name: str) -> str:
     return (properties.get(name, {}).get("url") or "").strip()
 
 
+def property_people_names(properties: dict[str, Any], name: str = "사람") -> list[str]:
+    names = []
+    for person in properties.get(name, {}).get("people", []):
+        display_name = str(person.get("name") or "").strip()
+        if not display_name and person.get("id"):
+            display_name = f"Notion 사용자 ({person['id'][:8]})"
+        if display_name and display_name not in names:
+            names.append(display_name)
+    return names
+
+
 class JsonApi:
     def __init__(self, base_url: str, token: str, headers: dict[str, str] | None = None):
         self.base_url = base_url.rstrip("/")
@@ -242,8 +253,13 @@ def block_text(block: dict[str, Any]) -> str:
 
 
 def export_code(
-    blocks: list[dict[str, Any]], output_format: str, title: str, page_url: str
+    blocks: list[dict[str, Any]],
+    output_format: str,
+    title: str,
+    page_url: str,
+    authors: list[str] | None = None,
 ) -> str:
+    author_text = ", ".join(authors or []) or "미지정"
     if output_format == "Python":
         code_parts = []
         for block in blocks:
@@ -254,7 +270,12 @@ def export_code(
                 code_parts.append(rich_text_plain(data.get("rich_text")).rstrip())
         if not code_parts:
             raise SyncError("Python 코드 블록이 없습니다.")
-        header = f'"""Notion에서 동기화한 코드: {title}\nSource: {page_url}\n"""\n\n'
+        header = (
+            f'"""Notion에서 동기화한 코드: {title}\n'
+            f"원작성자: {author_text}\n"
+            f"Source: {page_url}\n"
+            '"""\n\n'
+        )
         return header + "\n\n".join(code_parts).rstrip() + "\n"
 
     if output_format != "Jupyter Notebook":
@@ -263,7 +284,11 @@ def export_code(
     cells: list[dict[str, Any]] = [{
         "cell_type": "markdown",
         "metadata": {},
-        "source": [f"# {title}\n", f"\nSource: {page_url}\n"],
+        "source": [
+            f"# {title}\n",
+            f"\n원작성자: {author_text}\n",
+            f"\nSource: {page_url}\n",
+        ],
     }]
     markdown_buffer: list[str] = []
 
@@ -435,7 +460,11 @@ def validate_content(content: str, output_format: str, target_path: str) -> None
 
 
 def automatic_summary(
-    title: str, output_format: str, target_path: str, content: str
+    title: str,
+    output_format: str,
+    target_path: str,
+    content: str,
+    authors: list[str] | None = None,
 ) -> str:
     """Create a concise, deterministic summary without sending code to another service."""
     if output_format == "Jupyter Notebook":
@@ -483,7 +512,8 @@ def automatic_summary(
         f"Notion의 '{title}' 코드를 `{target_path}`에 "
         f"{format_label} 형식으로 반영합니다."
     )
-    return f"{base} {suffix + '.' if suffix else ''}".strip()
+    author_text = ", ".join(authors or []) or "미지정"
+    return f"원작성자: {author_text}. {base} {suffix + '.' if suffix else ''}".strip()
 
 
 def max_sequence(repo_root: Path) -> int:
@@ -498,6 +528,15 @@ def max_sequence(repo_root: Path) -> int:
     return max(numbers, default=0)
 
 
+def code_number_from_target(target_path: str, fallback: int) -> int:
+    match = re.match(r"(\d{2})_", PurePosixPath(target_path).name)
+    return int(match.group(1)) if match else fallback
+
+
+def github_item_title(code_number: int, title: str) -> str:
+    return f"[Code {code_number:02d}] {title} 코드 등록"
+
+
 @dataclass
 class SyncPage:
     page_id: str
@@ -507,6 +546,7 @@ class SyncPage:
     target_path: str
     summary: str
     issue_url: str
+    authors: list[str]
 
     @classmethod
     def from_notion(cls, page: dict[str, Any]) -> "SyncPage":
@@ -522,6 +562,7 @@ class SyncPage:
             target_path=property_text(properties, "대상 경로"),
             summary=property_text(properties, "변경 요약"),
             issue_url=property_url(properties, "GitHub Issue"),
+            authors=property_people_names(properties),
         )
 
 
@@ -542,10 +583,18 @@ def process_page(
         page.title, page.page_id, page.output_format, sequence
     )
     posix_path = validate_target_path(target_path, page.output_format)
+    code_number = code_number_from_target(target_path, sequence)
+    item_title = github_item_title(code_number, page.title)
     notion.update_page(page.page_id, status="처리 중", target_path=target_path)
 
     blocks = notion.block_children(page.page_id)
-    content = export_code(blocks, page.output_format, page.title, page.page_url)
+    content = export_code(
+        blocks,
+        page.output_format,
+        page.title,
+        page.page_url,
+        page.authors,
+    )
     validate_content(content, page.output_format, target_path)
     content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
     branch = f"notion/{page.page_id.replace('-', '')[:8]}-{content_hash[:8]}"
@@ -567,7 +616,11 @@ def process_page(
             raise SyncError("Git diff 검사에 실패했습니다.")
 
         summary = page.summary or automatic_summary(
-            page.title, page.output_format, target_path, content
+            page.title,
+            page.output_format,
+            target_path,
+            content,
+            page.authors,
         )
         if not page.summary:
             notion.update_page(
@@ -575,9 +628,14 @@ def process_page(
                 status="처리 중",
                 summary=summary,
             )
+        author_text = ", ".join(page.authors) or "미지정"
         issue_body = f"""## 변경 요청
 
 {summary}
+
+## 원작성자
+
+- {author_text}
 
 ## Notion 원본
 
@@ -598,7 +656,7 @@ def process_page(
 <!-- Notion-Page-ID: {page.page_id} -->
 """
         issue = github.create_or_find_issue(
-            page.page_id, f"[Notion] {page.title}", issue_body
+            page.page_id, item_title, issue_body
         )
         issue_url = issue["html_url"]
         issue_number = issue_number_from_url(issue_url) or int(issue["number"])
@@ -618,6 +676,10 @@ def process_page(
 
 {summary}
 
+## 원작성자
+
+- {author_text}
+
 ## 원본 및 대상
 
 - Notion: {page.page_url}
@@ -633,7 +695,7 @@ def process_page(
 <!-- Notion-Page-ID: {page.page_id} -->
 """
         pull = github.create_or_find_pull(
-            branch, base_branch, f"[Notion] {page.title}", pr_body
+            branch, base_branch, item_title, pr_body
         )
         notion.update_page(
             page.page_id,

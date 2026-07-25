@@ -58,7 +58,11 @@ class SyncNotionCodeTests(unittest.TestCase):
             {"type": "file", "file": {"name": "weights.pth"}},
         ]
         content = sync.export_code(
-            blocks, "Jupyter Notebook", "테스트", "https://notion.so/page"
+            blocks,
+            "Jupyter Notebook",
+            "테스트",
+            "https://notion.so/page",
+            ["홍길동"],
         )
         notebook = json.loads(content)
         code_cell = next(
@@ -67,6 +71,7 @@ class SyncNotionCodeTests(unittest.TestCase):
         self.assertEqual(code_cell["outputs"], [])
         self.assertIsNone(code_cell["execution_count"])
         self.assertNotIn("weights.pth", content)
+        self.assertIn("원작성자: 홍길동", content)
 
     def test_python_export_rejects_colab_magic_during_validation(self):
         blocks = [{
@@ -89,11 +94,45 @@ class SyncNotionCodeTests(unittest.TestCase):
             "Python",
             "src/pipelines/15_inference.py",
             content,
+            ["조은나라"],
         )
+        self.assertIn("원작성자: 조은나라", summary)
         self.assertIn("RF-DETR", summary)
         self.assertIn("OpenCV", summary)
         self.assertIn("PyTorch", summary)
         self.assertIn("infer", summary)
+
+    def test_reads_original_authors_from_people_property(self):
+        properties = {
+            "사람": {
+                "type": "people",
+                "people": [
+                    {"id": "person-1", "name": "조은나라"},
+                    {"id": "person-2", "name": "이용현"},
+                ],
+            }
+        }
+        self.assertEqual(
+            sync.property_people_names(properties),
+            ["조은나라", "이용현"],
+        )
+
+    def test_formats_existing_code_title_convention(self):
+        number = sync.code_number_from_target(
+            "notebooks/pipelines/15_final-pipeline.ipynb",
+            fallback=99,
+        )
+        self.assertEqual(number, 15)
+        self.assertEqual(
+            sync.github_item_title(number, "최종 코드 갱신"),
+            "[Code 15] 최종 코드 갱신 코드 등록",
+        )
+
+    def test_uses_next_sequence_when_filename_has_no_number(self):
+        self.assertEqual(
+            sync.code_number_from_target("src/pipelines/custom.py", fallback=16),
+            16,
+        )
 
     def test_generated_summary_can_be_written_back_to_notion(self):
         class RecordingApi:
