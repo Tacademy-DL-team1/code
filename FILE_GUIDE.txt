@@ -36,8 +36,8 @@ Tacacademy-DL-team1 code 저장소 파일 안내
 10 | 조은나라 | notebooks/classification/10_vit_hook_classifier.ipynb
    ViT 기반 안전고리 체결 여부 이진 분류 실험입니다.
 
-11 | 이용현 | src/pipelines/11_rfdetr_vit_video_inference.py
-   RF-DETR, ViT와 ByteTrack을 결합한 영상 안전고리 체결 판별 코드입니다.
+11 | 이용현 | src/pipelines/11_rfdetr_efficientnet_video_inference.py
+   RF-DETR, EfficientNet-B0와 ByteTrack을 결합한 영상 안전고리 체결 판별 코드입니다.
    노션의 모델 가중치 파일은 대용량이므로 저장소에서 제외했습니다.
 
 12 | 이용현 | notebooks/detection/12_vit_bytetrack_efficientnet_pipeline.ipynb
